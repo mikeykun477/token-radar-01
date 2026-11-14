@@ -1,97 +1,76 @@
 # Token Radar — pre-token protocols ranked by implied value
 
-Entry for make.fun bounty **token-radar-01** ($1,325): build the best token launch radar.
-It reads a sealed DefiLlama snapshot of every protocol the house tracks, works out which ones
-still record no token and are not a wrapped or staked product of one that trades, and ranks them
-by what their launch would be worth — then hands in a web dashboard that shows the board, a
-detail view for each protocol, and the steps to farm it.
+A make.fun entry for **token-radar-01** ("Build the best token launch radar", $1,325).
+It reads a sealed snapshot of the protocol universe and hands in a dashboard that ranks the
+protocols that record no token by what their launch would be worth, each with the steps to
+farm it.
+
+## What it does
+
+`main.ts` (Node 22, standard library only) reads `/input/snapshot.json`, scores every
+rankable pre-token protocol, and writes:
+
+- `board.json` — 198 rows: all 40 watchlist protocols plus 158 early pre-token protocols,
+  ranked by implied value, each with a one-sentence evidence note and a six-step farm plan
+- `data.js` — the dashboard's dataset, beside the page
+- `dashboard/` — the static page (no network, no framework)
+- `screenshots/` — the board, a protocol detail view, and a filtered view
+- `dossier.json` — built with the vendored `vendor/makefun-board.ts`
+
+Run it locally:
+
+```sh
+mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <path-to>/snapshot.json
+```
+
+The program runs twice with byte-identical output.
 
 ## The model (radar-2)
 
-Implied value follows only from the snapshot's own figures. Its one idea beyond a flat
-multiple is that each category is priced by its own live-token comps, read from the same
-snapshot: for every category, take the live-token protocols, divide each one's market cap by
-its TVL, and take the median. A category with fewer than 3 live comps uses the global median
-instead; every multiple is clamped to [0.08, 0.80].
+Implied value follows only from the snapshot's own figures — no protocol name is
+special-cased:
 
 ```
-catMult    = median(mcap_usd / tvl_usd) over the category's live comps (n >= 3),
-             else the global median; clamped to [0.08, 0.80]
-growthMult = 1 + clamp(change_7d, -60, 120) / 100 x 0.5
-maturity   = 0.6 + min(age_days, 1095) / 1095 x 0.4   (age unknown: 365)
-chainMult  = 1 + 0.02 x min(max(chains - 1, 0), 5)
-implied    = round(tvl_usd x catMult x growthMult x maturityMult x chainMult)
+implied = round(tvl_usd × multiple × growth × maturity × chain)
 ```
 
-- **Age** is the time since DefiLlama began tracking the protocol: the best record of how long
-  it has run with no token on record.
-- **Rankable** means pre-token (no market cap, no CoinGecko id, no symbol) and not a wrapped,
-  staked or bridged product of a token that already trades — the watchlist's rule, applied to
-  the whole board. That keeps wrapped tokens and staking receipts out of the top of a launch
-  ranking: WBTC, Binance staked ETH and USDT0 are not launch candidates.
-- No protocol name is ever special-cased. The same function scores every row.
+- **multiple** — the category's own live-token comps: the upper median of market-cap / TVL
+  over the live-token protocols in the same category (n ≥ 3). When a category has fewer
+  than three comps, or its median falls outside 0.08–0.80, the global median 0.246 is used.
+- **growth** — `1 + clamp(change_7d, -60, 120) / 100 × 0.5`
+- **maturity** — `0.6 + min(age_days, 1095) / 1095 × 0.4`, where age is the time since the
+  protocol was first tracked (unknown age: 365 days)
+- **chain** — `1 + 0.02 × min(chains − 1, 5)`, up to +10% for breadth across chains
 
-"Records no token" is what the snapshot says — it is not proof a token does not exist, and this
-board predicts neither whether nor when one launches. Implied value is the entry's own claim,
-never a price and never a promise.
+Every multiplier is rounded to four decimals before it is multiplied, so the dashboard
+page recomputes `board.json` exactly.
 
-## Results on the sealed snapshot (2026-11-14)
+## Who ranks
 
-- 758 protocols in the snapshot, 40 on the watchlist — all 40 covered.
-- **198 rows** ranked: the 40 watchlist protocols plus 158 early pre-token protocols below
-  the floor. Total implied value $4.22B.
-- Top 10 by implied value:
-
-| Rank | Protocol | Category | TVL | Implied |
-| ---: | -------- | -------- | ---: | ---: |
-| 1 | Steakhouse Financial | Risk Curators | $2.75B | $588.4M |
-| 2 | Sentora Curator | Risk Curators | $2.76B | $544.7M |
-| 3 | Gauntlet | Risk Curators | $1.58B | $350.5M |
-| 4 | Veda | Onchain Capital Allocator | $1.56B | $337.0M |
-| 5 | USDD | CDP | $1.06B | $150.6M |
-| 6 | BitFi Basis | Basis Trading | $215.4M | $122.2M |
-| 7 | Upshift | Onchain Capital Allocator | $499.1M | $120.9M |
-| 8 | Polymarket International | Prediction Market | $320.1M | $78.3M |
-| 9 | Bittensor dTAO | Dexs | $376.0M | $77.2M |
-| 10 | Nonce Capital | Risk Curators | $513.8M | $75.6M |
-
-Every row carries a one-sentence evidence note (`why` in `board.json`) and a six-step farm
-plan with cost and time per step, derived from the protocol's own category, chains, TVL and
-age. The 24 largest live-token protocols are set aside in their own view with their market
-caps — and they are the comps that price the board.
+The watchlist's own rule is applied to the whole board: a protocol ranks when it records
+no token and is not a wrapped, staked or bridged product of a token that already trades
+(no Bridge / Canonical Bridge / Liquid Staking / Liquid Restaking / Restaked BTC / CEX
+category, no version marker at the end of its name, no whole word wrapped, staked or
+staking, and no exchange name at the start). That keeps WBTC, Binance staked ETH, USDT0
+and their kind off the board entirely. Live-token protocols are set aside with their
+market caps — they are the comps the board is priced from, never ranked beside it.
 
 ## The dashboard
 
-`dashboard/` is a static page with no network and no framework: the board (sortable,
-searchable, filterable by category, chain, minimum TVL and watchlist-only), a top-3
-spotlight, a detail view for every protocol (model breakdown, evidence, farm plan), the
-live-token view, and the table of category multiples the model used. State lives in the URL
-hash (`#q=…&category=…&chain=…&wl=1&tvl=…&p=<slug>`), so the board, detail and filtered
-views are all linkable.
+A dark radar-console page: a top-3 spotlight, a sortable and searchable board with
+filters (category, chain, minimum TVL, watchlist-only), a detail view for every protocol
+(model breakdown, the page's own recomputation of the row, evidence, farm plan), a
+live-token view, and the table of category multiples the model used. State lives in the
+URL hash (`#q=…&category=…&chain=…&min=…&watch=1&tab=…&sort=…&p=<slug>`).
 
-## Run it
+## Notes
 
-Node.js 22.18+; standard library only, nothing to install.
-
-```sh
-mkdir -p out
-MAKEFUN_OUTPUT_DIR=out node main.ts --input /path/to/snapshot.json
-# writes out/board.json, out/data.js, out/dashboard/, out/screenshots/, out/dossier.json
-```
-
-The program is deterministic: two runs on the same snapshot write byte-identical output.
-Local gate check (mirrors the seven sealed rows): `node /tmp/gate-check.mjs out
-/path/to/snapshot.json` — 7/7 pass on the sealed snapshot.
-
-## Layout
-
-- `main.ts` — reads `/input/snapshot.json`, writes `/output` (board, data, dashboard,
-  screenshots, dossier).
-- `lib/model.ts` — the radar-2 model: comps, scoring, farm plans, board validation.
-- `vendor/makefun-board.ts` — make.fun's dossier library, byte for byte as shipped in the kit.
-- `dashboard/` — `index.html`, `app.css`, `app.js` (dark radar-console theme).
-- `screenshots/` — the board, a protocol detail view, and a filtered view (1440×900).
+- "Records no token" is DefiLlama's record, not proof: a protocol on this board may still
+  have a token its record does not carry.
+- The implied value is this entry's own claim, never make.fun's, and it is not a
+  prediction that a token is issued, or when.
+- The snapshot, credentials and secrets are never in this repository.
 
 ## License
 
-MIT. See `LICENSE`.
+MIT — see `LICENSE`.
