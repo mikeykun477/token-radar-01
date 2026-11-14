@@ -23,6 +23,10 @@
 //   chainMult  = 1 + 0.02 x min(max(chains - 1, 0), 5)
 //   implied    = max(1, round(tvl_usd x catMult x growthMult x maturityMult x chainMult))
 //
+// Each multiplier is rounded before it is multiplied (category to 3 decimals, the rest to 4), so
+// the dashboard's recomputation from the stored multipliers is exactly the implied value
+// board.json carries, never a near miss.
+//
 // Age is the time since DefiLlama began tracking the protocol: the best record of how long it has
 // run with no token on record. Chain breadth is a small term: a protocol live on more chains reaches
 // more users, but it is worth at most +10%.
@@ -267,14 +271,18 @@ export function impliedValue(
   const age = ageDays(asOf, protocol.listed_at);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
-  const growthMult = 1 + (growthPct / 100) * model.growth_weight;
   const ageForModel = age ?? model.unknown_age_days;
-  const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
-  const chainMult = 1 + model.chain_step * Math.min(Math.max(protocol.chains.length - 1, 0), model.chain_cap);
+  const maturityRaw = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
+  const chainRaw = 1 + model.chain_step * Math.min(Math.max(protocol.chains.length - 1, 0), model.chain_cap);
   const comp = comps.get(protocol.category ?? 'Other');
-  const catMult = comp !== undefined ? comp.multiple : globalMultiple;
+  // The multipliers are rounded before they are multiplied, so the page's recomputation from the
+  // stored multipliers is exactly the implied value board.json carries, never a near miss.
+  const catMult = round3(comp !== undefined ? comp.multiple : globalMultiple);
   const catN = comp !== undefined ? comp.n : 0;
   const catFallback = comp === undefined || comp.fallback;
+  const growthMult = round4(1 + (growthPct / 100) * model.growth_weight);
+  const maturityMult = round4(maturityRaw);
+  const chainMult = round4(chainRaw);
   const implied = Math.max(1, Math.round(protocol.tvl_usd * catMult * growthMult * maturityMult * chainMult));
   return { implied, catMult, catN, catFallback, growthPct, growthMult, maturityMult, chainMult, age };
 }

@@ -46,13 +46,13 @@ never a price and never a promise.
 | ---: | -------- | -------- | ---: | ---: |
 | 1 | Steakhouse Financial | Risk Curators | $2.75B | $588.4M |
 | 2 | Sentora Curator | Risk Curators | $2.76B | $544.7M |
-| 3 | Gauntlet | Risk Curators | $1.58B | $350.4M |
-| 4 | Veda | Onchain Capital Allocator | $1.56B | $336.9M |
-| 5 | USDD | CDP | $1.06B | $150.3M |
-| 6 | BitFi Basis | Basis Trading | $215.4M | $122.3M |
+| 3 | Gauntlet | Risk Curators | $1.58B | $350.5M |
+| 4 | Veda | Onchain Capital Allocator | $1.56B | $337.0M |
+| 5 | USDD | CDP | $1.06B | $150.6M |
+| 6 | BitFi Basis | Basis Trading | $215.4M | $122.2M |
 | 7 | Upshift | Onchain Capital Allocator | $499.1M | $120.9M |
 | 8 | Polymarket International | Prediction Market | $320.1M | $78.3M |
-| 9 | Bittensor dTAO | Dexs | $376.0M | $77.3M |
+| 9 | Bittensor dTAO | Dexs | $376.0M | $77.2M |
 | 10 | Nonce Capital | Risk Curators | $513.8M | $75.6M |
 
 Every row carries a one-sentence evidence note (`why` in `board.json`) and a six-step farm
