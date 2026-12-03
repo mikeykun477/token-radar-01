@@ -1,20 +1,133 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Token Launch Radar: pre-token protocols ranked by a fitted, blind-tested implied value, each with launch odds, a verdict and a costed farm plan.">
-<meta name="theme-color" content="#0a4238">
-<title>Token Launch Radar — pre-token protocols ranked by fitted implied value</title>
+<title>Token Radar r3 — pre-token protocols ranked by fitted implied value</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<a class="skip" href="#board">Skip to the board</a>
-<div id="app" aria-busy="true">
-  <p class="loading">Loading the radar…</p>
-</div>
-<noscript><p style="text-align:center;color:#a33b2e">The radar needs JavaScript: the board is rendered from data.js beside this page.</p></noscript>
-<dialog class="detail" id="detail" aria-labelledby="detail-title"></dialog>
+<header class="top">
+  <div class="brand">
+    <div class="mark" aria-hidden="true"></div>
+    <div>
+      <h1>Token Radar <span class="rev">r3</span></h1>
+      <p class="tag">Every tokenless protocol in the snapshot, priced by a model fitted on the ones that already launched — with launch odds and a costed farm plan for each.</p>
+    </div>
+  </div>
+  <div class="asof" id="asof"></div>
+</header>
+
+<section class="strip" id="strip" aria-label="Integrity strip"></section>
+
+<section class="modelstrip" id="modelstrip" aria-label="Model summary"></section>
+
+<nav class="tabs" role="tablist">
+  <button class="tab" data-tab="board" role="tab">Ranked board</button>
+  <button class="tab" data-tab="method" role="tab">Method &amp; validation</button>
+  <button class="tab" data-tab="live" role="tab">Already launched</button>
+</nav>
+
+<main>
+  <section id="view-board">
+    <div class="spotlight" id="spotlight"></div>
+
+    <div class="lanes" id="lanes"></div>
+
+    <form class="filters" id="filters" autocomplete="off">
+      <label class="f-search">Search
+        <input type="search" id="f-q" placeholder="name, slug or category">
+      </label>
+      <label>Category
+        <select id="f-cat"><option value="">All categories</option></select>
+      </label>
+      <label>Chain
+        <select id="f-chain"><option value="">All chains</option></select>
+      </label>
+      <label>Min TVL
+        <select id="f-min">
+          <option value="0">Any size</option>
+          <option value="10000000">$10M+</option>
+          <option value="50000000">$50M+</option>
+          <option value="100000000">$100M+</option>
+          <option value="500000000">$500M+</option>
+        </select>
+      </label>
+      <label>Sort by
+        <select id="f-sort">
+          <option value="implied">Implied value</option>
+          <option value="expected">Expected value</option>
+          <option value="odds">Launch odds</option>
+          <option value="tvl">TVL</option>
+          <option value="growth">7d growth</option>
+          <option value="multiple">Multiple</option>
+        </select>
+      </label>
+      <label class="f-check"><input type="checkbox" id="f-watch"> Watchlist only</label>
+      <button type="button" id="f-clear">Clear filters</button>
+      <span class="f-count" id="f-count"></span>
+    </form>
+
+    <div class="compare" id="compare" hidden></div>
+
+    <div class="tablewrap">
+      <table class="board" id="board-table">
+        <thead>
+          <tr>
+            <th class="num">Rank</th>
+            <th>Protocol</th>
+            <th class="num">TVL</th>
+            <th class="num">7d</th>
+            <th class="num">Tracked</th>
+            <th class="num">Implied value</th>
+            <th class="num">×TVL</th>
+            <th class="num">Odds</th>
+            <th class="num">Expected</th>
+            <th>Verdict</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="board-body"></tbody>
+      </table>
+    </div>
+    <p class="footnote" id="board-foot"></p>
+  </section>
+
+  <section id="view-method" hidden>
+    <div id="method-body"></div>
+  </section>
+
+  <section id="view-live" hidden>
+    <p class="liveintro" id="live-intro"></p>
+    <div class="tablewrap">
+      <table class="board" id="live-table">
+        <thead>
+          <tr>
+            <th>Protocol</th>
+            <th>Category</th>
+            <th>Chains</th>
+            <th class="num">TVL</th>
+            <th class="num">Market cap</th>
+            <th class="num">Mcap/TVL</th>
+            <th class="num">7d</th>
+          </tr>
+        </thead>
+        <tbody id="live-body"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<aside class="drawer" id="drawer" hidden aria-label="Protocol detail">
+  <button class="drawer-close" id="drawer-close" aria-label="Close detail">×</button>
+  <div id="drawer-body"></div>
+</aside>
+<div class="scrim" id="scrim" hidden></div>
+
+<footer>
+  <p>Implied values are this radar's own fitted claim, not a price and not make.fun's. “Records no token” is the snapshot's record, not proof a token does not exist. Odds are peer-record estimates, not a promise a token is issued or when. Everything on this page recomputes from <code>board.json</code> via <code>data.js</code>; no network, no framework, no external assets.</p>
+</footer>
+
 <script src="../data.js"></script>
 <script src="app.js"></script>
 </body>
