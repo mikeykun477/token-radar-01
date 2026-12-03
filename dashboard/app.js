@@ -132,7 +132,7 @@ function renderLanes() {
     laneBtn('FARM', 'FARM — farm now', lanes.FARM, 'farm') +
     laneBtn('WATCH', 'WATCH — queue it', lanes.WATCH, 'watch') +
     laneBtn('SKIP', 'SKIP — pass', lanes.SKIP, 'skip') +
-    '<span class="lane-note"><b>' + lanes.FARM + ' farmable</b> of ' + R.board_size + ' ranked · ' + R.live_size + ' already launched set aside (third tab)</span>';
+    '<span class="lane-note"><b>' + lanes.FARM + ' farmable</b> of ' + R.board_size + ' ranked · ' + R.live_size + ' launched + ' + R.set_aside_size + ' representations set aside (third tab)</span>';
 }
 
 // ------------------------------------------------------------ filters + board
@@ -344,7 +344,7 @@ function renderMethod() {
     '<table><thead><tr><th>Model</th><th>Median</th><th>Mean</th><th>×2</th><th>×3</th><th>×5</th></tr></thead><tbody>' + abl + '</tbody></table>' +
     '<p>Term contributions (change in held-out median |log error| when the term is dropped):<br>Growth ' + contribText(V.growth_contribution, 'growth') + '<br>Age ' + contribText(V.age_contribution, 'age') + '<br>Category ' + contribText(V.category_contribution, 'category') + '</p></div>' +
     '<div class="card"><h3>Who ranks — the screen</h3>' +
-    '<p>All ' + S.screened + ' snapshot protocols are screened once. <b>' + R.board_size + ' rank</b>: tokenless and not a wrapped, staked or bridged product of a token that already trades. Set aside: ' + S.launched + ' already launched (they price the board as comps and fill the third tab), ' + S.wrapped_asset + ' wrapped-asset products (wrapped/staked/staking names, exchange-prefixed products, w-tickers, LST/LSD receipts, wrapped-Bitcoin bridges, staking products named for their asset), ' + S.canonical_bridge + ' canonical bridges (a chain\u2019s own plumbing), and ' + S.cex_reserves + ' CEX reserve listings. Independent bridges, staking protocols under their own names, and versioned deployments of tokenless protocols still rank — each can launch a token of its own. The watchlist is the floor, never the ceiling: all ' + watchCovered + '/' + R.watchlist_size + ' watchlist protocols rank, inside a board of ' + R.board_size + '.</p>' +
+    '<p>All ' + S.screened + ' snapshot protocols are screened once. <b>' + R.board_size + ' rank</b>: tokenless and not a wrapped, bridged or staked representation of a token that already trades. Set aside: ' + S.launched + ' already launched (they price the board as comps and fill the third tab), ' + S.wrapped_asset + ' wrapped-asset products, ' + S.canonical_bridge + ' canonical bridges (a chain\u2019s own plumbing), and ' + S.cex_reserves + ' CEX reserve listings — every set-aside protocol is listed in the third tab with its reason. The wrapped-asset screen is systematic, never a name list: Bitcoin-representation categories (Anchor/Decentralized/Restaked BTC); parent-ticker asset tokens carried in a product\u2019s name in traded casing (USDT0 carries USDT, USDCx carries USDC, avETH carries ETH, stHYPE carries HYPE, KTON carries TON); LST/LSD/LRT receipt markers; wrapped/staked/staking naming; exchange bridge and staking products; stablecoin-issuer bridge products (Circle\u2019s USDC gateway); wrapped-asset systems; and bridge/staking products of a family whose token the snapshot already records as launched (Aster Bridge, Mantle Restaking). Independent bridges, staking protocols under their own brand names, new stablecoin issuers (USD is a unit, not a traded parent ticker — USDD and avUSD rank, USDT0 and USDCx do not), and deployments in non-representation categories still rank — each can launch a governance token of its own, as the launched staking comps prove. The watchlist is the floor, never the ceiling: all ' + watchCovered + '/' + R.watchlist_size + ' watchlist protocols rank, inside a board of ' + R.board_size + '.</p>' +
     '<h3 style="margin-top:16px">Launch odds</h3>' +
     '<p>Base rate: the category\u2019s share of protocols recording a token, shrunk toward the global share (pseudo-count 8). Drivers add in log-odds: scale 0.35·(log10 TVL − 7) clamped ±0.7; momentum 0.014·clamp(7d, −40, 40); time tokenless −0.45·exp(−age/300), −0.25 past ~4 years, −0.1 unreported; breadth +0.09 per extra chain up to five. Odds clamp to 2–92%. Every driver is printed per protocol and reproduces the odds exactly.</p>' +
     '<h3 style="margin-top:16px">Verdicts and the costed plan</h3>' +
@@ -370,6 +370,16 @@ function renderLive() {
     '<td class="num">' + fmtUsd(r.mcap_usd) + '</td>' +
     '<td class="num">' + fmtMult(r.ratio) + '</td>' +
     '<td class="num">' + growthCell(r.change_7d) + '</td></tr>').join('');
+  $('setaside-intro').textContent =
+    R.set_aside_size + ' tokenless protocols are representations of tokens that already trade — wrapped, bridged or staked products, canonical bridges and exchange reserves — so they never rank beside the board. ' +
+    'Each carries the screen\u2019s stated reason; market cap is shown where the snapshot carries one (these rows record no token of their own, so their value is the parent token\u2019s, shown as TVL). USDT0, WBTC and the staked-ETH products sit here, not on the board.';
+  $('setaside-body').innerHTML = R.set_aside.map((r) =>
+    '<tr><td><span class="pname">' + esc(r.name) + '</span><div class="pmeta">' + esc(r.slug) + '</div></td>' +
+    '<td>' + esc(r.category ?? 'Uncategorised') + '</td>' +
+    '<td class="num">' + fmtUsd(r.tvl_usd) + '</td>' +
+    '<td class="num">' + fmtUsd(r.mcap_usd) + '</td>' +
+    '<td class="num">' + growthCell(r.change_7d) + '</td>' +
+    '<td>' + esc(r.detail) + '</td></tr>').join('');
 }
 
 // ------------------------------------------------------------ tabs + events

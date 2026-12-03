@@ -5,7 +5,7 @@
 [![reward](https://make.fun/badge/token-radar-01/mikeykun477/token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
 A make.fun entry for **token-radar-01** ("Build the best token launch radar", $1,325).
-It screens all 758 protocols in the sealed snapshot, ranks the 237 that record no
+It screens all 758 protocols in the sealed snapshot, ranks the 224 that record no
 token and pass the wrapped-asset screen, and prices each one with a model fitted on
 the snapshot's own launched tokens — implied value from TVL, seven-day growth, and
 time tracked without a token — then adds peer-record launch odds, a FARM / WATCH /
@@ -30,39 +30,51 @@ SKIP verdict, and a six-step farm plan with its capital, gas and time costed.
   it. Chain breadth was tested as a fourth value term and moved held-out error by
   only 0.0025 log, so it prices nothing (it still moves launch odds). The flat
   global-ratio baseline misses by ×4.94 (median 1.5966).
-- **Breadth with a stated screen.** 758 screened → 237 ranked. Set aside with
-  reasons: 416 already launched (the comps; shown in their own view, never
-  ranked), 48 wrapped-asset products (wrapped/staked/staking names, exchange
-  products, w-tickers, LST/LSD receipts, wrapped-Bitcoin bridges), 15 canonical
-  bridges, 42 CEX reserve listings. The watchlist is the floor, never the
-  ceiling: 40/40 covered inside the 237. Independent bridges, staking protocols
-  under their own names, and versioned deployments still rank — each can launch
-  a token of its own.
+- **Breadth with a stated screen.** 758 screened → 224 ranked. Set aside with
+  reasons (all 118 listed in the dashboard's third tab, each with its stated
+  reason): 416 already launched (the comps; shown in their own view, never
+  ranked), 61 wrapped-asset products, 15 canonical bridges, 42 CEX reserve
+  listings. The wrapped-asset screen is systematic, never a name list:
+  Bitcoin-representation categories (Anchor/Decentralized/Restaked BTC);
+  parent-ticker asset tokens carried in a product's name in traded casing
+  (USDT0 carries USDT, USDCx carries USDC, avETH carries ETH, stHYPE carries
+  HYPE, KTON carries TON, WBTC carries BTC); LST/LSD/LRT receipt markers;
+  wrapped/staked/staking naming; exchange bridge and staking products (Binance
+  staked ETH); stablecoin-issuer bridge products (Circle's USDC gateway);
+  wrapped-asset systems (FAssets); and bridge/staking products of a family
+  whose token the snapshot already records as launched (Aster Bridge, Mantle
+  Restaking). USDT0, WBTC and every staked-ETH product sit in the set-aside
+  view, not on the board. The watchlist is the floor, never the ceiling: 40/40
+  covered inside the 224. Independent bridges, staking protocols under their
+  own brand names, new stablecoin issuers (USD is a unit, not a traded parent
+  ticker — USDD and avUSD rank, USDT0 and USDCx do not), and deployments in
+  non-representation categories still rank — each can launch a governance token
+  of its own, as the launched staking comps prove.
 - **Odds from peers, drivers shown.** Base rate = the category's share of
   protocols recording a token, shrunk toward the global share; log-odds drivers
   for scale, momentum, time tokenless and chain breadth. Every protocol's detail
   view prints its drivers and reproduces its odds exactly.
-- **Verdicts against a costed plan.** 103 FARM (farmable), 118 WATCH, 16 SKIP.
+- **Verdicts against a costed plan.** 97 FARM (farmable), 112 WATCH, 15 SKIP.
   FARM needs expected value (implied × odds) ≥ $4M, odds ≥ 28%, and no 25%+
   weekly TVL fall. Each plan costs capital by size ($60–$300), gas by starting
   chain, a 30–60 day hold and weekly actions; sunk cost is tens of dollars, and
   the detail view prints expected ÷ sunk cost so the trade can be checked.
 - **Ranges, not false precision.** Every implied value carries an 80% band
   (×0.0719 to ×8.2156) from the model's own leave-one-out residuals, and the page
-  recomputes all 237 implied values, odds and expected values exactly from
-  stored parts before claiming agreement (237/237 in the header).
+  recomputes all 224 implied values, odds and expected values exactly from
+  stored parts before claiming agreement (224/224 in the header).
 
 ## The board at a glance
 
-237 rows, total implied **$2.86B**, total expected **$1.52B**. Top of the board:
+224 rows, total implied **$2.63B**, total expected **$1.37B**. Top of the board:
 
 | # | Protocol | Implied | Odds | Expected | Verdict |
 |---|----------|---------|------|----------|---------|
 | 1 | Steakhouse Financial | $93.2M | 41.5% | $38.7M | FARM |
 | 2 | Sentora Curator | $91.0M | 37.7% | $34.3M | FARM |
-| 3 | USDT0 | $90.5M | 67.3% | $60.9M | FARM |
-| 4 | CCIP | $77.7M | 69.9% | $54.3M | FARM |
-| 5 | Gauntlet | $66.6M | 44.2% | $29.4M | FARM |
+| 3 | CCIP | $77.7M | 69.9% | $54.3M | FARM |
+| 4 | Gauntlet | $66.6M | 44.2% | $29.4M | FARM |
+| 5 | Unit | $55.3M | 71.3% | $39.4M | FARM |
 
 The dashboard's Method tab prints the category multiples table the model implies
 (median comp market-cap/TVL beside the model's own multiple at $100M TVL — e.g.
@@ -74,7 +86,7 @@ Dexs 0.342× comps vs 0.179× model, Bridge 0.557× vs 0.204×, Lending 0.132× 
 `main.ts` (Node 22, standard library only) reads `/input/snapshot.json`, fits and
 validates the model, scores every rankable pre-token protocol, and writes:
 
-- `board.json` — 237 rows ranked by implied value, each with odds, verdict,
+- `board.json` — 224 rows ranked by implied value, each with odds, verdict,
   expected value, value parts, odds drivers, an evidence sentence, risks and a
   six-step costed farm plan
 - `data.js` — the dashboard's dataset, beside the page
@@ -106,8 +118,8 @@ screenshots over the byte or dimension caps, so a clean run is a checked run.
 
 ## The dashboard
 
-A dark console page: integrity strip (758 screened, 237 ranked, watchlist 40/40,
-103 farmable, totals, typical miss, recompute 237/237), a model strip with the
+A dark console page: integrity strip (758 screened, 224 ranked, watchlist 40/40,
+97 farmable, totals, typical miss, recompute 224/224), a model strip with the
 formula and held-out numbers, a top-3 spotlight, FARM/WATCH/SKIP lane chips, and a
 board sortable and filterable by lane, category, chain, minimum TVL,
 watchlist-only and search. Rows pin into a side-by-side compare (up to three);
@@ -115,7 +127,10 @@ every protocol opens a detail view with its value breakdown by term (base TVL
 fit, growth, duration, category), 80% band, odds drivers, costed farm plan,
 category context and risks. The Method tab prints the weights table, the full
 ablation table, term contributions and the multiples table; the Already launched
-tab lists all 416 launched protocols with market caps. State lives in the URL
+tab lists all 416 launched protocols with market caps, then all 118 set-aside
+representations (61 wrapped-asset, 15 canonical bridges, 42 CEX reserves) with
+the screen's stated reason for each and market cap where the snapshot carries
+one. State lives in the URL
 hash (`#tab=…&lane=…&q=…&cat=…&chain=…&min=…&watch=1&sort=…&pins=a,b&p=<slug>`).
 
 ## Notes

@@ -159,6 +159,7 @@ table.board .num { text-align: right; font-variant-numeric: tabular-nums; white-
 .rowbtns button:hover { color: var(--amber); border-color: var(--amber-dim); }
 .rowbtns button.pinned { color: var(--bg); background: var(--amber); border-color: var(--amber); font-weight: 700; }
 .footnote, .liveintro { color: var(--muted); font-size: 13px; margin: 12px 2px 2px; }
+.setaside-title { font-size: 18px; margin: 26px 2px 4px; }
 
 /* compare */
 .compare { background: var(--panel); border: 1px solid var(--amber-dim); border-radius: var(--radius); padding: 14px 16px; margin: 12px 0; }

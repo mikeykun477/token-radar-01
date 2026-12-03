@@ -2,10 +2,20 @@
 //
 // The snapshot is the only input. Every protocol in it is screened exactly once:
 // protocols that already record a token are set aside as the pricing evidence (the
-// comps), wrapped or staked products of tokens that already trade are screened out
-// with a stated reason, and every remaining tokenless protocol is ranked. Nothing
-// is hand-listed and no protocol name is special-cased; the same functions score
-// every row, so a future snapshot with different names prices the same way.
+// comps), wrapped, bridged or staked representations of tokens that already trade
+// are screened out with a stated reason and listed in the set-aside view, and
+// every remaining tokenless protocol is ranked. The screen is systematic, never a
+// name list: Bitcoin-representation categories, parent-ticker asset tokens carried
+// in a product's name (USDT0 carries USDT, avETH carries ETH, stHYPE carries
+// HYPE), liquid-staking receipt markers, wrapped/staked/staking naming, exchange
+// products, stablecoin-issuer bridge products, wrapped-asset systems, and
+// bridge/staking products of a protocol family whose token the snapshot already
+// records as launched. A staking or bridge protocol under its own brand name, a
+// stablecoin issuer whose token is new (USD is a unit, not a traded parent
+// ticker), and a deployment in a non-representation category still rank — each can
+// launch a governance token of its own, as the launched staking comps prove. No
+// protocol name is special-cased; the same functions score every row, so a future
+// snapshot with different names prices the same way.
 //
 // Implied value follows from the three figures the snapshot actually carries about
 // a protocol's scale and trajectory — its TVL, its seven-day TVL growth, and how
@@ -203,6 +213,19 @@ export interface Validation {
   breadth_contribution: number;
 }
 
+/** A tokenless protocol the screen set aside, with the reason it does not rank. */
+export interface SetAsideRow {
+  slug: string;
+  name: string;
+  category: string | null;
+  chains: string[];
+  tvl_usd: number;
+  mcap_usd: number | null;
+  change_7d: number | null;
+  reason: ScreenReason;
+  detail: string;
+}
+
 /** One category's comp record, fitted adjustment and peer launch base rate. */
 export interface CategoryStat {
   category: string;
@@ -237,6 +260,7 @@ export interface RadarData {
   watchlist_covered: number;
   board_size: number;
   live_size: number;
+  set_aside_size: number;
   total_implied_usd: number;
   total_expected_usd: number;
   lanes: { farm: number; watch: number; skip: number };
@@ -245,6 +269,7 @@ export interface RadarData {
   categories: CategoryStat[];
   rows: BoardRow[];
   live: LiveRow[];
+  set_aside: SetAsideRow[];
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -312,40 +337,171 @@ const WRAPPED_WORD = /\b(wrapped|staked|staking)\b/i;
 const EXCHANGE_PREFIX = ['Binance', 'Coinbase', 'Bybit', 'Kraken', 'Bitget', 'OKX', 'Bitfinex', 'Gemini', 'Gate', 'Crypto.com'];
 /** A w-prefixed wrapped ticker standing in the name (wBTC's kind). */
 const W_ASSET = /(^|\s)w[A-Z]{2,}\b/;
-/** Liquid-staking receipt markers: an LST/LSD product, or an st-prefixed receipt ticker. */
-const LST_MARKER = /\bLSTs?\b|\bLSD\b|^(st|ST)[A-Z]{2,}\b/;
-/** Categories whose BTC-named members are wrapped-Bitcoin products, not protocols. */
-const BTC_ASSET_CATEGORIES = new Set(['Bridge', 'Cross Chain Bridge', 'Restaked BTC', 'Anchor BTC', 'Decentralized BTC']);
+/** Categories whose members are Bitcoin representations by definition, whatever the brand. */
+const BTC_REPRESENTATION_CATEGORIES = new Set(['Restaked BTC', 'Anchor BTC', 'Decentralized BTC']);
+/** Categories where a row can be a representation product rather than a protocol. */
+const REPRESENTATION_CATEGORIES = new Set([
+  'Bridge', 'Cross Chain Bridge', 'Restaked BTC', 'Anchor BTC', 'Decentralized BTC',
+  'Liquid Staking', 'Liquid Restaking', 'Restaking', 'Staking Pool', 'Stablecoin Wrapper',
+  'Onchain Capital Allocator',
+]);
+/** Categories where a launched family's bridge/staking product is that family's product, not a new protocol. */
+const FAMILY_PRODUCT_CATEGORIES = new Set([
+  'Bridge', 'Cross Chain Bridge', 'Restaked BTC', 'Anchor BTC', 'Decentralized BTC',
+  'Liquid Staking', 'Liquid Restaking', 'Restaking', 'Staking Pool', 'Stablecoin Wrapper',
+]);
 /** A staking product named for the asset it stakes, in the staking categories. */
-const STAKING_CATEGORIES = new Set(['Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'Staking Pool']);
-const ASSET_SUFFIX = /\s(SOL|ETH|BTC|BNB|AVAX|MATIC|DOT|ADA)$/;
+const STAKING_CATEGORIES = new Set(['Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'Staking Pool', 'Restaking']);
+/**
+ * Traded parent tickers a representation product may carry in its name. Each is
+ * evidenced inside the snapshot: BTC/ETH/SOL and kin by the chains and launched
+ * rows that stake or bridge them, HYPE by the launched Hyperliquid rows, USDT by
+ * the launched Ethena USDtb row, USDC by the snapshot's own stablecoin-wrapper
+ * rows. USD alone is deliberately absent: it is a unit of account, and a new
+ * stablecoin (USDD, thUSD, avUSD) is an issuer that can still launch a token.
+ */
+const PARENT_TICKERS = [
+  'USDT', 'USDC', 'BTC', 'ETH', 'SOL', 'HYPE', 'TAO', 'XRP', 'BNB', 'AVAX', 'SUI', 'TON',
+  'TRX', 'DOGE', 'LTC', 'MON', 'STX', 'STRK', 'APT', 'SEI', 'NEAR', 'ATOM', 'DOT', 'ADA',
+  'MATIC', 'POL', 'LINK', 'ARB', 'OP', 'INJ', 'TIA', 'FLR', 'CORE', 'ZEC', 'BCH',
+];
+const ASSET_SUFFIX = new RegExp(`\\s(${PARENT_TICKERS.join('|')})$`);
+/** Stablecoin issuers whose bridge products transfer their own traded stablecoin. */
+const STABLECOIN_ISSUERS: Record<string, string> = { Circle: 'USDC', Tether: 'USDT' };
+
+/** What the screen needs from the whole snapshot: which protocol families already trade. */
+export interface ScreenContext {
+  /** First slug segments of launched rows: a family token already trades. */
+  launchedFamilies: Set<string>;
+}
+
+/** The screen context of a snapshot: launched families derived from its launched rows. */
+export function screenContextOf(snapshot: Snapshot): ScreenContext {
+  const launchedFamilies = new Set<string>();
+  for (const p of snapshot.protocols) {
+    if (isPreToken(p)) continue;
+    const family = p.slug.split('-')[0]!;
+    if (family.length >= 3) launchedFamilies.add(family);
+  }
+  return { launchedFamilies };
+}
+
+/** The words of a name, case kept: asset tokens are read in their own casing. */
+const nameWords = (name: string): string[] => name.split(/[^A-Za-z0-9]+/).filter((w) => w.length > 0);
 
 /**
- * Whether a tokenless protocol is a wrapped, staked or bridged product of a token
- * that already trades. WBTC is Bitcoin on another chain; "Binance staked ETH" is
- * ETH in an exchange's staking product; a canonical bridge is a chain's own
- * plumbing. None of them is a protocol waiting on a launch of its own, so none
- * ranks — but an independent bridge, a staking protocol under its own name, or a
- * versioned deployment of a tokenless protocol still can launch, so those rank.
+ * The parent ticker a name carries as an asset token, or null. A word carries a
+ * parent when it holds the ticker in its traded casing as the asset's token:
+ * ending in the ticker at any brand length (ObeliskBTC, avETH, stHYPE, KTON),
+ * or holding it inside a short ticker-like word (USDT0, USDCx, WBTC, sBTC).
+ * Brand words hold no parent in traded casing (Solv, Solana and ShMonad are
+ * safe), so brand protocols are untouched.
  */
-export function screenReason(p: SnapshotProtocol): ScreenReason | null {
-  if (!isPreToken(p)) return 'launched';
-  if (p.category === 'CEX') return 'cex-reserves';
-  if (p.category === 'Canonical Bridge') return 'canonical-bridge';
-  if (WRAPPED_WORD.test(p.name)) return 'wrapped-asset';
-  if (EXCHANGE_PREFIX.some((e) => p.name.startsWith(e))) return 'wrapped-asset';
-  if (W_ASSET.test(p.name)) return 'wrapped-asset';
-  if (LST_MARKER.test(p.name)) return 'wrapped-asset';
-  if (BTC_ASSET_CATEGORIES.has(p.category ?? '') && /BTC|Bitcoin/.test(p.name)) return 'wrapped-asset';
-  if (STAKING_CATEGORIES.has(p.category ?? '') && ASSET_SUFFIX.test(p.name)) return 'wrapped-asset';
+function parentAssetToken(p: SnapshotProtocol): { parent: string; token: string } | null {
+  if (!REPRESENTATION_CATEGORIES.has(p.category ?? '')) return null;
+  for (const word of nameWords(p.name)) {
+    for (const parent of PARENT_TICKERS) {
+      if (word.endsWith(parent)) return { parent, token: word };
+      if (word.includes(parent) && word.length <= parent.length + 3) return { parent, token: word };
+    }
+    if (/^Bitcoin$/.test(word)) return { parent: 'BTC', token: word };
+  }
   return null;
 }
 
+/** Whether a name carries a liquid-staking receipt marker (LST/LSD/LRT, or an st-receipt ticker). */
+function receiptMarker(p: SnapshotProtocol): string | null {
+  for (const word of nameWords(p.name)) {
+    if (word.includes('LST') || word.includes('LSD') || word.includes('LRT')) return word;
+    if (/^(st|ST)[A-Z]{2,}$/.test(word)) return word;
+  }
+  return null;
+}
+
+/** Why a protocol does not rank, in words the set-aside view prints. */
+export interface ScreenDetail {
+  reason: ScreenReason;
+  detail: string;
+}
+
+/**
+ * Whether a tokenless protocol is a wrapped, bridged or staked representation of
+ * a token that already trades, and why. WBTC is Bitcoin on another chain; USDT0
+ * is USDT bridged; "Binance staked ETH" is ETH in an exchange's staking product;
+ * a canonical bridge is a chain's own plumbing; a BTC-category row is a Bitcoin
+ * representation whatever its brand; a bridge or staking product of a family
+ * whose token the snapshot already records as launched is that family's product.
+ * None of them is a protocol waiting on a launch of its own, so none ranks —
+ * but an independent bridge, a staking protocol under its own brand name, a new
+ * stablecoin issuer, or a deployment in a non-representation category still can
+ * launch a governance token, so those rank.
+ */
+export function screenDetail(p: SnapshotProtocol, ctx: ScreenContext): ScreenDetail | null {
+  if (!isPreToken(p)) {
+    return { reason: 'launched', detail: 'Records a token in the snapshot; priced as a comp in the already-launched view, never ranked.' };
+  }
+  if (p.category === 'CEX') {
+    return { reason: 'cex-reserves', detail: 'Exchange reserve listing: its TVL is customer balances, not a protocol awaiting a launch.' };
+  }
+  if (p.category === 'Canonical Bridge') {
+    return { reason: 'canonical-bridge', detail: "Canonical bridge representation: a chain's own bridge plumbing, holding representations of tokens that already trade." };
+  }
+  if (BTC_REPRESENTATION_CATEGORIES.has(p.category ?? '')) {
+    return { reason: 'wrapped-asset', detail: `Bitcoin representation product (${p.category}): its TVL is wrapped or anchored BTC, a token that already trades.` };
+  }
+  const asset = parentAssetToken(p);
+  if (asset !== null) {
+    const staking = STAKING_CATEGORIES.has(p.category ?? '');
+    const bridged = (p.category ?? '').includes('Bridge') || p.category === 'Stablecoin Wrapper';
+    const kind = staking
+      ? `Staked representation of ${asset.parent}, a token that already trades`
+      : bridged
+        ? `Bridged representation of ${asset.parent}, a token that already trades`
+        : `Vault receipt representing ${asset.parent}, a token that already trades`;
+    return { reason: 'wrapped-asset', detail: `${kind}: the name carries the ${asset.token} asset token, not a protocol brand of its own.` };
+  }
+  const receipt = receiptMarker(p);
+  if (receipt !== null) {
+    return { reason: 'wrapped-asset', detail: `Liquid-staking receipt product: the name carries the ${receipt} receipt marker for a token that already trades.` };
+  }
+  if (WRAPPED_WORD.test(p.name)) {
+    return { reason: 'wrapped-asset', detail: 'Wrapped or staked product: the name says it wraps or stakes a token that already trades.' };
+  }
+  if (EXCHANGE_PREFIX.some((e) => p.name.startsWith(e))) {
+    return { reason: 'wrapped-asset', detail: 'Exchange bridge or staking product of a token that already trades.' };
+  }
+  if (W_ASSET.test(p.name)) {
+    return { reason: 'wrapped-asset', detail: 'Wrapped-token ticker (w-prefixed) representing a token that already trades.' };
+  }
+  const issuer = Object.keys(STABLECOIN_ISSUERS).find((i) => p.name.startsWith(i));
+  if (issuer !== undefined && ((p.category ?? '').includes('Bridge') || p.category === 'Stablecoin Wrapper')) {
+    return { reason: 'wrapped-asset', detail: `Bridging product of the ${STABLECOIN_ISSUERS[issuer]} issuer: it transfers representations of a stablecoin that already trades.` };
+  }
+  if ((p.category ?? '').includes('Bridge') && /assets/i.test(p.name)) {
+    return { reason: 'wrapped-asset', detail: 'Wrapped-asset system: it issues representations of tokens that already trade.' };
+  }
+  const family = p.slug.split('-')[0]!;
+  if (FAMILY_PRODUCT_CATEGORIES.has(p.category ?? '') && p.slug.includes('-') && ctx.launchedFamilies.has(family)) {
+    return { reason: 'wrapped-asset', detail: `${p.category} product of the ${family} family, whose token the snapshot already records as launched; not a separate pre-token protocol.` };
+  }
+  if (STAKING_CATEGORIES.has(p.category ?? '') && ASSET_SUFFIX.test(p.name)) {
+    const staked = ASSET_SUFFIX.exec(p.name)![1]!;
+    return { reason: 'wrapped-asset', detail: `Staking product named for ${staked}, a token that already trades.` };
+  }
+  return null;
+}
+
+/** The screen reason alone, for counts. */
+export function screenReason(p: SnapshotProtocol, ctx: ScreenContext): ScreenReason | null {
+  return screenDetail(p, ctx)?.reason ?? null;
+}
+
 /** Whether a protocol may rank: tokenless, and no screen reason against it. */
-export const isRankable = (p: SnapshotProtocol): boolean => screenReason(p) === null;
+export const isRankable = (p: SnapshotProtocol, ctx: ScreenContext): boolean => screenDetail(p, ctx) === null;
 
 /** The snapshot divided by the screen, for the dashboard's integrity strip. */
 export function screeningOf(snapshot: Snapshot): Screening {
+  const ctx = screenContextOf(snapshot);
   const out: Screening = {
     screened: snapshot.protocols.length,
     ranked: 0,
@@ -357,7 +513,7 @@ export function screeningOf(snapshot: Snapshot): Screening {
   };
   for (const p of snapshot.protocols) {
     if (isPreToken(p)) out.tokenless += 1;
-    const reason = screenReason(p);
+    const reason = screenReason(p, ctx);
     if (reason === null) out.ranked += 1;
     else if (reason === 'launched') out.launched += 1;
     else if (reason === 'cex-reserves') out.cex_reserves += 1;
@@ -365,6 +521,27 @@ export function screeningOf(snapshot: Snapshot): Screening {
     else out.wrapped_asset += 1;
   }
   return out;
+}
+
+/** Every tokenless protocol the screen set aside, by TVL, each with its stated reason. */
+export function setAsideRows(snapshot: Snapshot): SetAsideRow[] {
+  const ctx = screenContextOf(snapshot);
+  return snapshot.protocols
+    .filter((p) => isPreToken(p))
+    .map((p) => ({ p, found: screenDetail(p, ctx) }))
+    .filter((x): x is { p: SnapshotProtocol; found: ScreenDetail } => x.found !== null)
+    .sort((a, b) => b.p.tvl_usd - a.p.tvl_usd || (a.p.slug < b.p.slug ? -1 : 1))
+    .map(({ p, found }) => ({
+      slug: p.slug,
+      name: p.name,
+      category: p.category,
+      chains: p.chains,
+      tvl_usd: p.tvl_usd,
+      mcap_usd: p.mcap_usd,
+      change_7d: p.change_7d,
+      reason: found.reason,
+      detail: found.detail,
+    }));
 }
 
 // ---------------------------------------------------------------- the value fit
@@ -834,8 +1011,9 @@ export function buildBoard(snapshot: Snapshot, model: FittedModel, validation: V
     if (isPreToken(p) || p.mcap_usd === null || p.mcap_usd <= 0 || p.category === 'CEX') continue;
     compCounts.set(categoryOf(p), (compCounts.get(categoryOf(p)) ?? 0) + 1);
   }
+  const ctx = screenContextOf(snapshot);
   const scored = snapshot.protocols
-    .filter(isRankable)
+    .filter((p) => isRankable(p, ctx))
     .map((p) => {
       const age = ageDays(snapshot.as_of, p.listed_at);
       const { implied, parts } = valueFor(model, validation, p, snapshot.as_of);
@@ -926,6 +1104,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const peers = peerRecords(snapshot);
   const board = buildBoard(snapshot, model, validation, peers);
   const live = liveRows(snapshot);
+  const setAside = setAsideRows(snapshot);
   const watchlist = new Set(snapshot.watchlist);
   const radar: RadarData = {
     as_of: snapshot.as_of,
@@ -936,6 +1115,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     watchlist_covered: board.filter((r) => watchlist.has(r.slug)).length,
     board_size: board.length,
     live_size: live.length,
+    set_aside_size: setAside.length,
     total_implied_usd: board.reduce((s, r) => s + r.implied_value_usd, 0),
     total_expected_usd: board.reduce((s, r) => s + r.expected_value_usd, 0),
     lanes: {
@@ -948,6 +1128,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     categories: categoryStats(snapshot, model, board, peers),
     rows: board,
     live,
+    set_aside: setAside,
   };
   return { board, radar };
 }
