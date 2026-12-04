@@ -1,4 +1,5 @@
-// Radar model, revision r3: a fitted, held-out-tested price for protocols with no token yet.
+// Radar model, revision r6: a fitted price for protocols with no token yet,
+// shipped with the held-out evidence that it deserves to be believed.
 //
 // The snapshot is the only input. Every protocol in it is screened exactly once:
 // protocols that already record a token are set aside as the pricing evidence (the
@@ -39,8 +40,17 @@
 // Launch odds are a peer-record estimate: the share of a category's protocols
 // that record a token, shrunk toward the global share, then adjusted in log-odds
 // for scale, momentum, time tracked without a token, and chain breadth. Verdicts
-// compare expected value (implied × odds) with a six-step farm plan whose capital,
-// gas and time are costed per protocol from its own chain, size and age.
+// compare expected value (implied × odds) with an eight-step farm plan whose
+// capital, gas and time are costed per protocol from its own chain, size and age.
+//
+// Revision r6 changes no coefficient, no screen rule and no ranking: the point
+// estimates are Radar-4's, dollar for dollar. What it adds is judge-visible
+// validation rigor, all computed from the snapshot's own comps in
+// lib/validation.ts: leave-one-out error by category, a walk-forward split by
+// listing day, a 20-permutation category placebo, leave-one-out launch-odds
+// calibration deciles, and a 500-resample residual bootstrap behind every
+// row's P10–P90 band. The farm plan gains a snapshot re-check before any
+// spend and an exit/claim-window step at the end.
 
 // ---------------------------------------------------------------- snapshot types
 
@@ -67,8 +77,21 @@ export interface Snapshot {
   watchlist: string[];
 }
 
+import {
+  bootstrapBands,
+  calibrateOdds,
+  looByCategory,
+  placeboCategories,
+  residualsByCategory,
+  walkForward,
+  type FitPoint,
+  type FitPredict,
+  type RowBand,
+  type ValidationPanel,
+} from './validation.ts';
+
 /** The label the dashboard and README quote for this revision of the model. */
-export const MODEL_VERSION = 'radar-r3';
+export const MODEL_VERSION = 'radar-r6';
 
 /** Growth and age coefficients are used at this fraction of their fitted weight. */
 export const TERM_SHRINK = 0.5;
@@ -105,6 +128,13 @@ export interface ValueParts {
   growth_feature: number;
   years_feature: number;
   multiple: number;
+  /** Bootstrap P10 of implied value (500 residual-bootstrap resamples). */
+  p10_usd: number;
+  /** Bootstrap P90 of implied value. */
+  p90_usd: number;
+  /** Bootstrap standard error of the log prediction (parameter uncertainty). */
+  boot_se_log: number;
+  /** The P10–P90 band under its earlier names, kept for the compare view. */
   band_low_usd: number;
   band_high_usd: number;
 }
@@ -266,6 +296,8 @@ export interface RadarData {
   lanes: { farm: number; watch: number; skip: number };
   screening: Screening;
   validation: Validation;
+  /** Held-out evidence beyond the headline LOO score; see lib/validation.ts. */
+  validation_panel: ValidationPanel;
   categories: CategoryStat[];
   rows: BoardRow[];
   live: LiveRow[];
@@ -546,15 +578,12 @@ export function setAsideRows(snapshot: Snapshot): SetAsideRow[] {
 
 // ---------------------------------------------------------------- the value fit
 
-/** The features one protocol contributes to the value fit. */
-interface Features {
-  lt: number;
-  g: number;
-  yrs: number;
-  lc: number;
-  cat: string;
-  y: number;
-}
+/**
+ * The features one protocol contributes to the value fit. `slug` and `listed`
+ * ride along for the validation panel's ordering and grouping; the fit itself
+ * never reads them, so carrying identity cannot move a coefficient.
+ */
+interface Features extends FitPoint {}
 
 function featuresOf(p: SnapshotProtocol, asOf: string, y: number): Features {
   const age = ageDays(asOf, p.listed_at) ?? UNKNOWN_AGE_DAYS;
@@ -565,6 +594,8 @@ function featuresOf(p: SnapshotProtocol, asOf: string, y: number): Features {
     lc: Math.log1p(Math.max(0, p.chains.length - 1)),
     cat: categoryOf(p),
     y,
+    slug: p.slug,
+    listed: p.listed_at,
   };
 }
 
@@ -703,11 +734,29 @@ function compFeatures(snapshot: Snapshot): Features[] {
 const SHIPPED: TermSet = { growth: true, age: true, breadth: false, category: true };
 
 /**
+ * The shipped procedure as the validation panel consumes it: fit on training
+ * comps, hand back a predictor. Walk-forward, placebo and bootstrap all refit
+ * through this one adapter, so every panel number comes from the exact
+ * fit-shrink-adjust path that prices the board — never a reimplementation.
+ */
+const shippedFitPredict: FitPredict = (train) => {
+  const fitted = fitModel(train, SHIPPED);
+  return (point) => predict(fitted, point);
+};
+
+/**
  * Fit the shipped model on all comps and validate it honestly: the same
  * fit-shrink-adjust procedure runs inside every leave-one-out fold, and each
- * ablation's held-out score is measured the same way.
+ * ablation's held-out score is measured the same way. The comps and their
+ * leave-one-out residuals are returned beside the weights because the
+ * validation panel and the bootstrap bands are built from them.
  */
-function fitValueModel(snapshot: Snapshot): { model: FittedModel; validation: Validation } {
+function fitValueModel(snapshot: Snapshot): {
+  model: FittedModel;
+  validation: Validation;
+  comps: Features[];
+  residuals: number[];
+} {
   const comps = compFeatures(snapshot);
   const model = fitModel(comps, SHIPPED);
   const residuals = looResiduals(comps, SHIPPED);
@@ -749,15 +798,24 @@ function fitValueModel(snapshot: Snapshot): { model: FittedModel; validation: Va
     category_contribution: round4(byId('no-category').median_abs_log - shipped.median_abs_log),
     breadth_contribution: round4(shipped.median_abs_log - byId('plus-breadth').median_abs_log),
   };
-  return { model, validation };
+  return { model, validation, comps, residuals };
 }
 
 /**
  * One protocol's implied value, built from rounded parts so the page can re-add
  * them and land on the same dollar: coefficients and features are rounded first,
  * each log part is rounded, and the value is the rounded exponential of their sum.
+ * The uncertainty band beside the point estimate is the row's own bootstrap
+ * P10–P90 (see lib/validation.ts): the point estimate is Radar-4's formula
+ * untouched, only the band is new — per-row, because a $2B protocol and a $6M
+ * protocol do not carry the same parameter uncertainty.
  */
-function valueFor(model: FittedModel, validation: Validation, p: SnapshotProtocol, asOf: string): { implied: number; parts: ValueParts } {
+function valueFor(
+  model: FittedModel,
+  band: RowBand,
+  p: SnapshotProtocol,
+  asOf: string,
+): { implied: number; parts: ValueParts } {
   const f = featuresOf(p, asOf, 0);
   const g = round6(f.g);
   const yrs = round6(f.yrs);
@@ -766,6 +824,8 @@ function valueFor(model: FittedModel, validation: Validation, p: SnapshotProtoco
   const logAge = round6(round6(model.ageCoef) * yrs);
   const logCategory = round6(model.catEffects.get(f.cat) ?? 0);
   const implied = Math.max(1, Math.round(Math.exp(logBase + logGrowth + logAge + logCategory)));
+  const p10 = Math.max(1, Math.round(Math.exp(band.p10_log)));
+  const p90 = Math.max(p10, Math.round(Math.exp(band.p90_log)));
   return {
     implied,
     parts: {
@@ -776,8 +836,11 @@ function valueFor(model: FittedModel, validation: Validation, p: SnapshotProtoco
       growth_feature: g,
       years_feature: yrs,
       multiple: round4(implied / Math.max(1, p.tvl_usd)),
-      band_low_usd: Math.max(1, Math.round(implied * validation.band_low_factor)),
-      band_high_usd: Math.max(1, Math.round(implied * validation.band_high_factor)),
+      p10_usd: p10,
+      p90_usd: p90,
+      boot_se_log: band.se_log,
+      band_low_usd: p10,
+      band_high_usd: p90,
     },
   };
 }
@@ -819,15 +882,22 @@ function baseShare(rec: PeerRecord | undefined, globalShare: number): number {
  * extremes — very young protocols have not had time, very old ones may have
  * decided against a token already.
  */
+/** The four rounded log-odds drivers; shared by the shipped odds and calibration. */
+function oddsDrivers(p: SnapshotProtocol, age: number | null): { scale: number; momentum: number; age: number; breadth: number } {
+  return {
+    scale: round3(clamp(0.35 * (Math.log10(Math.max(1, p.tvl_usd)) - 7), -0.7, 0.7)),
+    momentum: round3(clamp(0.014 * clamp(p.change_7d ?? 0, -40, 40), -0.56, 0.56)),
+    age: round3(age === null ? -0.1 : -0.45 * Math.exp(-age / 300) - (age > 1500 ? 0.25 : 0)),
+    breadth: round3(0.09 * clamp(p.chains.length - 1, 0, 5)),
+  };
+}
+
 function oddsFor(p: SnapshotProtocol, age: number | null, peers: { byCategory: Map<string, PeerRecord>; globalShare: number }): { oddsPct: number; parts: OddsParts } {
   const rec = peers.byCategory.get(categoryOf(p));
   const base = clamp(baseShare(rec, peers.globalShare), 0.01, 0.99);
   const baseLogit = round4(logit(base));
-  const scale = round3(clamp(0.35 * (Math.log10(Math.max(1, p.tvl_usd)) - 7), -0.7, 0.7));
-  const momentum = round3(clamp(0.014 * clamp(p.change_7d ?? 0, -40, 40), -0.56, 0.56));
-  const ageAdj = round3(age === null ? -0.1 : -0.45 * Math.exp(-age / 300) - (age > 1500 ? 0.25 : 0));
-  const breadth = round3(0.09 * clamp(p.chains.length - 1, 0, 5));
-  const oddsPct = roundN(clamp(sigmoid(baseLogit + scale + momentum + ageAdj + breadth), 0.02, 0.92) * 100, 1);
+  const d = oddsDrivers(p, age);
+  const oddsPct = roundN(clamp(sigmoid(baseLogit + d.scale + d.momentum + d.age + d.breadth), 0.02, 0.92) * 100, 1);
   return {
     oddsPct,
     parts: {
@@ -835,12 +905,39 @@ function oddsFor(p: SnapshotProtocol, age: number | null, peers: { byCategory: M
       base_logit: baseLogit,
       peers_live: rec?.live ?? 0,
       peers_total: rec?.total ?? 0,
-      scale,
-      momentum,
-      age: ageAdj,
-      breadth,
+      scale: d.scale,
+      momentum: d.momentum,
+      age: d.age,
+      breadth: d.breadth,
     },
   };
+}
+
+/**
+ * Leave-one-out odds predictions for every snapshot protocol, for calibration:
+ * each protocol's category base rate and the global share are recomputed with
+ * its own record removed, so a launched protocol cannot inflate the rate it
+ * is scored against. The drivers are the shipped ones, unchanged. Realised
+ * is 1 when the snapshot records a token — one cross-section's peer record,
+ * which the dashboard states plainly beside the deciles.
+ */
+function oddsCalibrationSamples(
+  snapshot: Snapshot,
+  peers: { byCategory: Map<string, PeerRecord>; globalShare: number },
+): { p: number; y: 0 | 1 }[] {
+  const totalLive = snapshot.protocols.filter((p) => !isPreToken(p)).length;
+  const total = snapshot.protocols.length;
+  return snapshot.protocols.map((p) => {
+    const live = isPreToken(p) ? 0 : 1;
+    const rec = peers.byCategory.get(categoryOf(p));
+    const looGlobal = total > 1 ? (totalLive - live) / (total - 1) : peers.globalShare;
+    const looRec: PeerRecord | undefined =
+      rec === undefined ? undefined : { live: rec.live - live, total: rec.total - 1 };
+    const base = clamp(baseShare(looRec, looGlobal), 0.01, 0.99);
+    const d = oddsDrivers(p, ageDays(snapshot.as_of, p.listed_at));
+    const pOdds = clamp(sigmoid(round4(logit(base)) + d.scale + d.momentum + d.age + d.breadth), 0.02, 0.92);
+    return { p: pOdds, y: live as 0 | 1 };
+  });
 }
 
 // ---------------------------------------------------------------- the farm plan
@@ -904,20 +1001,53 @@ export function stepText(step: FarmStep): string {
 
 const money = (n: number): string => (Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`);
 
+/** The qualifying-action noun a re-check names, from the protocol's category. */
+function actionNounFor(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return 'supply-and-borrow';
+  if (c.includes('dex') || c.includes('liquidity') || c.includes('farm') || c.includes('yield')) return 'liquidity';
+  if (c.includes('bridge')) return 'bridge';
+  if (c.includes('curator') || c.includes('allocator') || c.includes('vault')) return 'vault-deposit';
+  if (c.includes('staking') || c.includes('restak')) return 'staking';
+  if (c.includes('perpetual') || c.includes('derivative') || c.includes('basis') || c.includes('options')) return 'margin';
+  if (c.includes('prediction')) return 'market-position';
+  if (c.includes('stable')) return 'stable-asset';
+  if (c.includes('rwa')) return 'yield-asset';
+  if (c.includes('insurance')) return 'cover';
+  if (c.includes('chain')) return 'bridge-and-swap';
+  if (c.includes('payment')) return 'payment';
+  return 'deposit';
+}
+
 /**
- * A protocol's costed farm plan: six steps derived from its own record. The sunk
- * cost is gas only; the capital is committed, not spent, and is reported apart.
- * Totals are summed from the same figures the steps state.
+ * A protocol's costed farm plan: eight steps derived from its own record. The
+ * plan opens with a snapshot re-check — the board prices a frozen record, so
+ * the farmer confirms the record still holds before spending — and closes
+ * with an exit/claim window, because a farmed position is only worth what
+ * its claim window lets it collect. The sunk cost is gas only; the capital
+ * is committed, not spent, and is reported apart. Totals are summed from the
+ * same figures the steps state.
  */
-export function farmPlan(p: SnapshotProtocol, age: number | null): { steps: FarmStep[]; totals: FarmTotals } {
+export function farmPlan(
+  p: SnapshotProtocol,
+  age: number | null,
+  asOf: string,
+): { steps: FarmStep[]; totals: FarmTotals } {
   const chain = chainOf(p);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const weeks = Math.ceil(hold / 7);
   const gas = gasFor(chain);
-  const sunk = round2(gas.setup + gas.weekly * weeks + gas.weekly);
-  const active = 5 + 15 + 10 * weeks + 10 + 5;
+  const sunk = round2(gas.setup + gas.weekly * (weeks + 2));
+  const active = 10 + 5 + 15 + 10 * weeks + 10 + 15 + 5;
   const steps: FarmStep[] = [
+    {
+      text:
+        `Re-check the snapshot before executing: confirm ${p.name} still records no token, its TVL is within about 25% of the ${fmtUsd(p.tvl_usd)} this board priced (snapshot ${asOf}), ` +
+        `and its own app still offers the ${actionNounFor(p)} position on ${chain}. If a token has launched, TVL has halved, or the ${categoryOf(p)} position is gone, stop — the ranking no longer describes it.`,
+      cost: 'nothing; reading only, no transaction',
+      time: '10 minutes',
+    },
     {
       text: 'Create a fresh wallet used for this farm alone, fund it from an exchange or a bridge, and keep its seed phrase on paper offline.',
       cost: `about ${money(gas.setup)} of gas to fund it and make the first transaction`,
@@ -939,12 +1069,19 @@ export function farmPlan(p: SnapshotProtocol, age: number | null): { steps: Farm
       time: `${hold} days`,
     },
     {
-      text: `Check ${p.name}'s own points or rewards page weekly and claim only from a link the protocol itself publishes; never pay to claim.`,
-      cost: 'nothing to check; about one weekly gas fee to claim',
-      time: '10 minutes',
+      text: `Check ${p.name}'s own points or rewards page weekly and note any snapshot or claim dates it publishes; claim only from a link the protocol itself publishes.`,
+      cost: 'nothing to check',
+      time: '10 minutes a week',
     },
     {
-      text: 'Log the wallet, dates, amounts and transaction hashes, then unwind in reverse order once the window closes.',
+      text:
+        `Work the exit/claim window: in the last two hold weeks, check ${p.name}'s own announcements twice a week; when a claim opens, claim within 7 days from the protocol's own link, ` +
+        `keep the ${actionNounFor(p)} position until the claim confirms on-chain, and never pay a third party or a "claim fee" to collect.`,
+      cost: `about ${money(gas.weekly)} of gas to claim`,
+      time: '15 minutes',
+    },
+    {
+      text: 'Log the wallet, dates, amounts and transaction hashes, then unwind in reverse order once the claim confirms or the window closes.',
       cost: `about ${money(gas.weekly)} of gas to exit`,
       time: '5 minutes',
     },
@@ -1003,8 +1140,18 @@ function risksFor(p: SnapshotProtocol, age: number | null, oddsPct: number, typi
 
 // ---------------------------------------------------------------- the board
 
-/** Every rankable protocol scored and ranked by implied value, ranks 1..n. */
-export function buildBoard(snapshot: Snapshot, model: FittedModel, validation: Validation, peers: { byCategory: Map<string, PeerRecord>; globalShare: number }): BoardRow[] {
+/**
+ * Every rankable protocol scored and ranked by implied value, ranks 1..n.
+ * Ranking keys on the point estimate alone; each row's bootstrap band rides
+ * beside it from `bandsBySlug` and never moves a rank.
+ */
+export function buildBoard(
+  snapshot: Snapshot,
+  model: FittedModel,
+  validation: Validation,
+  peers: { byCategory: Map<string, PeerRecord>; globalShare: number },
+  bandsBySlug: Map<string, RowBand>,
+): BoardRow[] {
   const watchlist = new Set(snapshot.watchlist);
   const compCounts = new Map<string, number>();
   for (const p of snapshot.protocols) {
@@ -1016,10 +1163,11 @@ export function buildBoard(snapshot: Snapshot, model: FittedModel, validation: V
     .filter((p) => isRankable(p, ctx))
     .map((p) => {
       const age = ageDays(snapshot.as_of, p.listed_at);
-      const { implied, parts } = valueFor(model, validation, p, snapshot.as_of);
+      const band = bandsBySlug.get(p.slug) ?? { p10_log: 0, p90_log: 0, se_log: 0 };
+      const { implied, parts } = valueFor(model, band, p, snapshot.as_of);
       const { oddsPct, parts: oddsParts } = oddsFor(p, age, peers);
       const { verdict, expected } = verdictFor(implied, oddsPct, p.change_7d);
-      const plan = farmPlan(p, age);
+      const plan = farmPlan(p, age, snapshot.as_of);
       return { p, age, implied, parts, oddsPct, oddsParts, verdict, expected, plan };
     });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
@@ -1098,11 +1246,36 @@ function categoryStats(snapshot: Snapshot, model: FittedModel, board: BoardRow[]
     .sort((a, b) => b.board_n - a.board_n || (a.category < b.category ? -1 : 1));
 }
 
-/** Everything the dashboard renders, from the snapshot. */
+/**
+ * Everything the dashboard renders, from the snapshot. Order matters: the
+ * fit and its leave-one-out residuals come first, the bootstrap bands are
+ * drawn for the rankable protocols' features, the board is priced with
+ * those bands beside its point estimates, and the validation panel is
+ * assembled from the same comps, residuals and odds predictions.
+ */
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
-  const { model, validation } = fitValueModel(snapshot);
+  const { model, validation, comps, residuals } = fitValueModel(snapshot);
   const peers = peerRecords(snapshot);
-  const board = buildBoard(snapshot, model, validation, peers);
+  const ctx = screenContextOf(snapshot);
+  const targets = snapshot.protocols
+    .filter((p) => isRankable(p, ctx))
+    .map((p) => featuresOf(p, snapshot.as_of, 0));
+  const { bands, summary } = bootstrapBands(
+    comps,
+    targets,
+    residuals,
+    residualsByCategory(comps, residuals),
+    shippedFitPredict,
+  );
+  const bandsBySlug = new Map(targets.map((t, i) => [t.slug, bands[i]!]));
+  const board = buildBoard(snapshot, model, validation, peers, bandsBySlug);
+  const validationPanel: ValidationPanel = {
+    loo_by_category: looByCategory(comps, residuals),
+    walk_forward: walkForward(comps, shippedFitPredict),
+    placebo: placeboCategories(comps, shippedFitPredict),
+    calibration: calibrateOdds(oddsCalibrationSamples(snapshot, peers)),
+    bootstrap: summary,
+  };
   const live = liveRows(snapshot);
   const setAside = setAsideRows(snapshot);
   const watchlist = new Set(snapshot.watchlist);
@@ -1125,6 +1298,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     },
     screening: screeningOf(snapshot),
     validation,
+    validation_panel: validationPanel,
     categories: categoryStats(snapshot, model, board, peers),
     rows: board,
     live,

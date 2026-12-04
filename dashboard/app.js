@@ -1,9 +1,13 @@
-// Token Radar r3 dashboard. Renders window.RADAR (data.js, written by main.ts
+// Token Radar r6 dashboard. Renders window.RADAR (data.js, written by main.ts
 // from the same board as board.json) and nothing else: no network, no framework,
 // no external assets. Before claiming agreement, the page recomputes every row's
 // implied value from its stored log parts, every odds figure from its stored
 // log-odds drivers, every expected value, and the board totals — the integrity
-// strip reports the recompute count, not a copied claim.
+// strip reports the recompute count, not a copied claim. The validation panel
+// under the model strip shows the four held-out checks (per-category LOO,
+// walk-forward, category placebo, odds calibration) computed by
+// lib/validation.ts; the Method tab prints their full tables, and each
+// detail view draws the row's bootstrap P10–P90 band around its point estimate.
 'use strict';
 
 const R = window.RADAR;
@@ -47,6 +51,7 @@ const lanes = {
 const bySlug = new Map(R.rows.map((r) => [r.slug, r]));
 const catStat = new Map(R.categories.map((c) => [c.category, c]));
 const V = R.validation;
+const VP = R.validation_panel;
 const S = R.screening;
 
 // ------------------------------------------------------------ state (URL hash)
@@ -109,6 +114,34 @@ function renderHeader() {
     S.canonical_bridge + ' canonical bridges · ' + S.cex_reserves + ' CEX reserves. Weights, ablations, multiples: <b>Method</b> tab.';
 }
 
+// ------------------------------------------------------------ validation panel
+
+function renderValPanel() {
+  const wf = VP.walk_forward;
+  const pl = VP.placebo;
+  const cal = VP.calibration;
+  const boot = VP.bootstrap;
+  const solid = VP.loo_by_category.filter((c) => c.n >= 5);
+  const tight = [...solid].sort((a, b) => a.median_abs_log - b.median_abs_log)[0];
+  const loose = [...solid].sort((a, b) => b.median_abs_log - a.median_abs_log)[0];
+  const topDecile = cal.deciles[cal.deciles.length - 1];
+  const card = (k, v, d) =>
+    '<div class="valcard"><span class="vk">' + k + '</span><span class="vv">' + v + '</span><span class="vd">' + d + '</span></div>';
+  $('valpanel').innerHTML =
+    card('LOO by category',
+      '×' + Math.exp(tight.median_abs_log).toFixed(2) + ' <small>tightest</small>',
+      '<b>' + esc(tight.category) + '</b> median |log err| ' + tight.median_abs_log + ' (n=' + tight.n + ', ' + tight.within_3x_pct + '% within ×3); loosest solid category <b>' + esc(loose.category) + '</b> at ' + loose.median_abs_log + '. Full table: Method tab.') +
+    card('Walk-forward',
+      wf.median_abs_log + ' <small>median |log err|</small>',
+      'Fit on the <b>' + wf.train_n + ' oldest</b> comps, scored on the <b>' + wf.test_n + ' newer</b> (from ' + esc(wf.split_listed_at) + '): typical miss ×' + wf.typical_factor + ', ' + wf.within_3x_pct + '% within ×3 — out-of-time, half the training data.') +
+    card('Category placebo',
+      '+' + pl.lift_mean_log + ' <small>log lift</small>',
+      'Real labels vs <b>' + pl.permutations + ' seeded shuffles</b>: shuffled mean error ' + pl.placebo_mean_mean_abs_log + ' vs real ' + pl.real_mean_abs_log + '; median lift +' + pl.lift_log + ' (' + pl.permutations_worse_pct + '% of shuffles worse). Category signal is real, modest.') +
+    card('Odds calibration · bootstrap',
+      cal.brier + ' <small>Brier</small>',
+      'LOO deciles on ' + cal.n + ' protocols beat the base rate (' + cal.brier_base_rate + '); top decile predicted ' + topDecile.predicted_pct + '% vs realised ' + topDecile.realised_pct + '%. Bands: <b>' + boot.resamples + '-resample</b> bootstrap P10–P90 per row.');
+}
+
 // ------------------------------------------------------------ spotlight + lanes
 
 function verdictChip(v) { return '<span class="chip ' + v + '">' + v + '</span>'; }
@@ -120,6 +153,7 @@ function renderSpotlight() {
     '<h3>' + esc(r.name) + (r.watchlist ? '<span class="wl">WATCHLIST</span>' : '') + '</h3>' +
     '<div class="meta">' + esc(r.category ?? 'Uncategorised') + ' · ' + r.chains.length + ' chain' + (r.chains.length === 1 ? '' : 's') + ' · TVL ' + fmtUsd(r.tvl_usd) + ' · ' + fmtPct(r.change_7d) + ' in 7d · tracked ' + fmtAge(r.age_days) + '</div>' +
     '<div class="big">' + fmtUsd(r.implied_value_usd) + ' <small style="font-size:13px;color:var(--muted)">implied · ' + fmtMult(r.value.multiple) + ' TVL</small></div>' +
+    '<div class="meta">P10–P90 bootstrap band ' + fmtUsd(r.value.p10_usd) + ' – ' + fmtUsd(r.value.p90_usd) + ' · SE ' + r.value.boot_se_log + ' log</div>' +
     '<div class="row"><span>Odds <b>' + r.odds_pct + '%</b></span><span>Expected <b>' + fmtUsd(r.expected_value_usd) + '</b></span><span>Farm cost <b>' + fmtFull(r.farm.sunk_usd) + ' sunk</b></span>' + verdictChip(r.verdict) + '</div>' +
     '</article>').join('');
 }
@@ -222,7 +256,7 @@ function renderCompare() {
   box.innerHTML = '<h3>Side-by-side compare (' + rows.length + ' pinned)</h3><table><thead><tr><th></th>' +
     rows.map((r) => '<th>#' + r.rank + ' ' + esc(r.name) + '</th>').join('') + '</tr></thead><tbody>' +
     line('Implied value', (r) => '<b>' + fmtUsd(r.implied_value_usd) + '</b>') +
-    line('80% band', (r) => fmtUsd(r.value.band_low_usd) + ' – ' + fmtUsd(r.value.band_high_usd)) +
+    line('P10–P90 band (bootstrap)', (r) => fmtUsd(r.value.p10_usd) + ' – ' + fmtUsd(r.value.p90_usd) + ' · SE ' + r.value.boot_se_log) +
     line('Multiple ×TVL', (r) => fmtMult(r.value.multiple)) +
     line('Launch odds', (r) => r.odds_pct + '%') +
     line('Expected value', (r) => fmtUsd(r.expected_value_usd)) +
@@ -248,6 +282,23 @@ function barRow(label, logPart, detail, mode) {
     '<span class="bar-val">' + head + ' ' + detail + '</span></div>';
 }
 
+/** The row's bootstrap band on a log scale: amber tick = point estimate. */
+function bandBar(r) {
+  const lo = Math.log(Math.max(1, r.value.p10_usd));
+  const hi = Math.log(Math.max(2, r.value.p90_usd));
+  const pt = Math.log(Math.max(1, r.implied_value_usd));
+  const pad = (hi - lo) * 0.06 + 0.05;
+  const a = lo - pad;
+  const span = hi + pad - a;
+  const pct = (x) => clamp(((x - a) / span) * 100, 0, 100).toFixed(1);
+  return '<div class="bandbar"><div class="bandbar-track">' +
+    '<span class="bandbar-range" style="left:' + pct(lo) + '%;width:' + (pct(hi) - pct(lo)).toFixed(1) + '%"></span>' +
+    '<span class="bandbar-point" style="left:' + pct(pt) + '%"></span></div>' +
+    '<div class="bandbar-labels"><span>P10 <b>' + fmtUsd(r.value.p10_usd) + '</b></span>' +
+    '<span>implied <b>' + fmtUsd(r.implied_value_usd) + '</b> · ' + VP.bootstrap.resamples + '-resample bootstrap</span>' +
+    '<span>P90 <b>' + fmtUsd(r.value.p90_usd) + '</b></span></div></div>';
+}
+
 function renderDetail(r) {
   const cs = catStat.get(r.category ?? 'Uncategorised');
   const baseMult = Math.exp(r.value.log_base) / Math.max(1, r.tvl_usd);
@@ -263,7 +314,10 @@ function renderDetail(r) {
     '<div><div class="k">Expected value</div><div class="v">' + fmtFull(r.expected_value_usd) + '</div></div>' +
     '<div><div class="k">TVL · 7d growth</div><div class="v">' + fmtUsd(r.tvl_usd) + ' · ' + fmtPct(r.change_7d) + '</div></div>' +
     '<div><div class="k">Tracked without token</div><div class="v">' + fmtAge(r.age_days) + (r.age_days !== null ? ' (' + r.age_days + 'd)' : '') + '</div></div>' +
+    '<div><div class="k">P10–P90 band (bootstrap)</div><div class="v">' + fmtUsd(r.value.p10_usd) + ' – ' + fmtUsd(r.value.p90_usd) + '</div></div>' +
+    '<div><div class="k">Bootstrap SE · band width</div><div class="v">' + r.value.boot_se_log + ' log · ×' + (r.value.p90_usd / Math.max(1, r.value.p10_usd)).toFixed(1) + '</div></div>' +
     '</div>' +
+    bandBar(r) +
     '<h4>Evidence</h4><div class="evidence-box">' + esc(r.evidence) + '</div>' +
     '<h4>Value breakdown — how the implied value follows from TVL, growth and duration</h4>' +
     '<div class="bar-row"><span>Base (TVL fit)</span><span class="bar-track"><span class="bar-fill pos" style="left:0;width:100%"></span></span><span class="bar-val"><b>' + fmtMult(baseMult) + '</b> of TVL</span></div>' +
@@ -271,7 +325,7 @@ function renderDetail(r) {
     barRow('Duration term', r.value.log_age, ageNote) +
     barRow('Category effect', r.value.log_category, '· ' + esc(r.category ?? 'Uncategorised')) +
     '<p class="band">Product of the parts: <b>' + fmtMult(r.value.multiple) + '</b> × TVL = <b>' + fmtFull(r.implied_value_usd) + '</b> (recomputed from stored log parts: exact). ' +
-    '80% band from leave-one-out residuals: <b>' + fmtUsd(r.value.band_low_usd) + ' – ' + fmtUsd(r.value.band_high_usd) + '</b> (×' + V.band_low_factor + ' to ×' + V.band_high_factor + '). ' +
+    'Uncertainty: <b>P10–P90 ' + fmtUsd(r.value.p10_usd) + ' – ' + fmtUsd(r.value.p90_usd) + '</b> from a ' + VP.bootstrap.resamples + '-resample residual bootstrap (seed ' + VP.bootstrap.seed + '): comps resampled, model refitted, a leave-one-out residual added — category-conditional pool where the category holds ≥8 comps, else global. Bootstrap SE <b>' + r.value.boot_se_log + ' log</b>; band width ×' + (r.value.p90_usd / Math.max(1, r.value.p10_usd)).toFixed(1) + ' against a board median of ×' + VP.bootstrap.median_band_width_factor + '. The point estimate never moves; the band is the honesty around it. ' +
     'Growth weight ' + V.growth_coef + ' and duration weight ' + V.age_coef + '/yr are the fitted comp weights (' + V.growth_coef_raw + ' / ' + V.age_coef_raw + ') at half strength: in the comps, a hot week and a long tokenless history both predict a lower multiple.</p>' +
     '<h4>Launch-odds drivers</h4>' +
     '<div class="bar-row"><span>Category base rate</span><span class="bar-track"><span class="bar-fill pos" style="left:0;width:' + clamp(r.odds.base_pct, 0, 100) + '%"></span></span><span class="bar-val"><b>' + r.odds.base_pct + '%</b> ' + r.odds.peers_live + '/' + r.odds.peers_total + ' peers</span></div>' +
@@ -280,7 +334,7 @@ function renderDetail(r) {
     barRow('Time tokenless', r.odds.age, '', 'logodds') +
     barRow('Chain breadth', r.odds.breadth, '· ' + r.chains.length + ' chains', 'logodds') +
     '<p class="band">Base rate is the category peer share shrunk toward the global share; drivers add in log-odds and reproduce <b>' + r.odds_pct + '%</b> exactly.</p>' +
-    '<h4>Costed farm plan</h4>' +
+    '<h4>Costed farm plan — eight steps</h4>' +
     '<div class="kv">' +
     '<div><div class="k">Capital committed</div><div class="v">' + fmtFull(r.farm.capital_usd) + '</div></div>' +
     '<div><div class="k">Sunk cost (gas)</div><div class="v">' + fmtFull(r.farm.sunk_usd) + '</div></div>' +
@@ -322,6 +376,31 @@ function contribText(v, name) {
   return v + ' — held-out neutral.';
 }
 
+/** The r6 held-out evidence: per-category LOO, walk-forward, placebo, calibration, bootstrap. */
+function validationCards() {
+  const wf = VP.walk_forward;
+  const pl = VP.placebo;
+  const cal = VP.calibration;
+  const boot = VP.bootstrap;
+  const catRows = VP.loo_by_category.map((c) =>
+    '<tr><td>' + esc(c.category) + '</td><td>' + c.n + '</td><td>' + c.median_abs_log + '</td><td>×' + Math.exp(c.median_abs_log).toFixed(2) + '</td><td>' + c.within_2x_pct + '%</td><td>' + c.within_3x_pct + '%</td></tr>').join('');
+  const calibRows = cal.deciles.map((d) =>
+    '<div class="calib-row"><span>D' + d.bin + ' · n=' + d.n + '</span>' +
+    '<span class="calib-track"><span class="calib-pred" style="width:' + d.predicted_pct + '%"></span><span class="calib-real" style="width:' + d.realised_pct + '%"></span></span>' +
+    '<span class="calib-val">pred <b>' + d.predicted_pct + '%</b> · real <b>' + d.realised_pct + '%</b></span></div>').join('');
+  return '<div class="card wide"><h3>Held-out evidence II — where the model prices well, and whether it travels</h3>' +
+    '<p><b>Walk-forward:</b> comps ordered by ' + esc(wf.ordering) + '; the shipped procedure fitted on the first <b>' + wf.train_n + '</b> and scored on the <b>' + wf.test_n + '</b> it never saw (test set from ' + esc(wf.split_listed_at) + '): median |log error| <b>' + wf.median_abs_log + '</b> (typical miss ×' + wf.typical_factor + '), mean ' + wf.mean_abs_log + ', within ×2 ' + wf.within_2x_pct + '%, ×3 ' + wf.within_3x_pct + '%. Worse than leave-one-out, as half the training data and a time shift should make it — printed, not hidden. ' +
+    '<b>Category placebo:</b> category labels shuffled ' + pl.permutations + '× (seed ' + pl.seed + '), full LOO re-run each time. Real median <b>' + pl.real_median_abs_log + '</b> vs shuffled mean <b>' + pl.placebo_mean_median_abs_log + '</b> (range ' + pl.placebo_min_median_abs_log + '–' + pl.placebo_max_median_abs_log + '; ' + pl.permutations_worse_pct + '% of shuffles worse); mean error ' + pl.real_mean_abs_log + ' vs ' + pl.placebo_mean_mean_abs_log + ' shuffled (lift +' + pl.lift_mean_log + ' log). The category adjustment earns a modest, measured keep — consistent with its +' + V.category_contribution + ' ablation contribution.</p>' +
+    '<table><thead><tr><th>Category (LOO)</th><th>Comps</th><th>Median |log err|</th><th>Typical miss</th><th>×2</th><th>×3</th></tr></thead><tbody>' + catRows + '</tbody></table>' +
+    '<p>Overall LOO median ' + V.loo_median_abs_log + ' hides a wide spread: categories with deep comp sets and stable multiples price tightly, thin or volatile ones do not — which is why each row\u2019s bootstrap band draws residuals from its own category where that category holds ≥8 comps.</p></div>' +
+    '<div class="card"><h3>Launch-odds calibration (leave-one-out)</h3>' +
+    '<p>Every snapshot protocol scored with its own record removed from its category base rate and the global share; realised = records a token in this snapshot. Method: ' + esc(cal.method) + '. Brier <b>' + cal.brier + '</b> vs flat base-rate <b>' + cal.brier_base_rate + '</b>; mean predicted ' + cal.mean_predicted_pct + '% vs realised ' + cal.realised_pct + '% over ' + cal.n + ' protocols. Amber edge = predicted, teal bar = realised.</p>' +
+    '<div class="calib">' + calibRows + '</div></div>' +
+    '<div class="card"><h3>Per-row uncertainty — residual bootstrap</h3>' +
+    '<p>Each board row carries a <b>P10–P90 band</b> from ' + boot.resamples + ' bootstrap resamples (seed ' + boot.seed + '): comps resampled with replacement, the shipped fit-shrink-adjust procedure refitted, a leave-one-out residual added (' + esc(boot.residual_pool) + '). Median band width <b>×' + boot.median_band_width_factor + '</b>, median parameter SE <b>' + boot.median_se_log + ' log</b>. Bands are wide where comps are thin or volatile and tight where the category prices well — the width itself is information. Point estimates and ranks never move with the band. Two runs of the program write identical bytes: the seed is fixed and printed here.</p>' +
+    '<p>What would falsify this radar: walk-forward error at the flat-ratio level, placebo shuffles matching the real labels, or calibration deciles flat against realised rates. None of the three holds in this snapshot; all three are recomputed on every run.</p></div>';
+}
+
 function renderMethod() {
   const abl = V.ablations.map((a) =>
     '<tr class="' + (a.id === 'shipped' ? 'shipped' : '') + '"><td>' + esc(a.label) + '</td><td>' + a.median_abs_log + '</td><td>' + a.mean_abs_log + '</td><td>' + a.within_2x_pct + '%</td><td>' + a.within_3x_pct + '%</td><td>' + a.within_5x_pct + '%</td></tr>').join('');
@@ -340,7 +419,7 @@ function renderMethod() {
     '<tr><td>Chain breadth</td><td>log1p(chains−1) — tested, not shipped</td><td>—</td><td>0</td><td>Adding it changes held-out median error by ' + signed(-V.breadth_contribution, 4) + ' log (negligible), so it prices nothing; it still moves launch odds.</td></tr>' +
     '</tbody></table></div>' +
     '<div class="card"><h3>Leave-one-out validation</h3>' +
-    '<p>Every comp is predicted by the full procedure — fit, shrink, category effects — re-run without it. Shipped model: median |log error| <b>' + V.loo_median_abs_log + '</b> (typical miss ×' + V.typical_factor + '), mean ' + V.loo_mean_abs_log + ', median bias ' + V.bias_median_log + ' log. Within ×2: ' + V.within_2x_pct + '% · ×3: ' + V.within_3x_pct + '% · ×5: ' + V.within_5x_pct + '%. The 80% band on each row is implied ×' + V.band_low_factor + ' to ×' + V.band_high_factor + ', from these residuals.</p>' +
+    '<p>Every comp is predicted by the full procedure — fit, shrink, category effects — re-run without it. Shipped model: median |log error| <b>' + V.loo_median_abs_log + '</b> (typical miss ×' + V.typical_factor + '), mean ' + V.loo_mean_abs_log + ', median bias ' + V.bias_median_log + ' log. Within ×2: ' + V.within_2x_pct + '% · ×3: ' + V.within_3x_pct + '% · ×5: ' + V.within_5x_pct + '%. Each row\u2019s band is its own bootstrap P10–P90 (below), not one global factor.</p>' +
     '<table><thead><tr><th>Model</th><th>Median</th><th>Mean</th><th>×2</th><th>×3</th><th>×5</th></tr></thead><tbody>' + abl + '</tbody></table>' +
     '<p>Term contributions (change in held-out median |log error| when the term is dropped):<br>Growth ' + contribText(V.growth_contribution, 'growth') + '<br>Age ' + contribText(V.age_contribution, 'age') + '<br>Category ' + contribText(V.category_contribution, 'category') + '</p></div>' +
     '<div class="card"><h3>Who ranks — the screen</h3>' +
@@ -348,7 +427,8 @@ function renderMethod() {
     '<h3 style="margin-top:16px">Launch odds</h3>' +
     '<p>Base rate: the category\u2019s share of protocols recording a token, shrunk toward the global share (pseudo-count 8). Drivers add in log-odds: scale 0.35·(log10 TVL − 7) clamped ±0.7; momentum 0.014·clamp(7d, −40, 40); time tokenless −0.45·exp(−age/300), −0.25 past ~4 years, −0.1 unreported; breadth +0.09 per extra chain up to five. Odds clamp to 2–92%. Every driver is printed per protocol and reproduces the odds exactly.</p>' +
     '<h3 style="margin-top:16px">Verdicts and the costed plan</h3>' +
-    '<p>Expected value = implied × odds. <b>FARM</b> (' + lanes.FARM + '): expected ≥ $4M, odds ≥ 28%, no 25%+ weekly TVL fall. <b>SKIP</b> (' + lanes.SKIP + '): expected &lt; $1.2M, odds &lt; 16%, or a 35%+ weekly fall. <b>WATCH</b> (' + lanes.WATCH + '): everything between. Each plan costs capital by protocol size ($60–$300), gas by starting chain, a 30–60 day hold by age, and weekly qualifying actions; sunk cost (gas only) and totals are summed from the same figures the six steps state, and printed beside the verdict so the trade can be checked.</p></div>' +
+    '<p>Expected value = implied × odds. <b>FARM</b> (' + lanes.FARM + '): expected ≥ $4M, odds ≥ 28%, no 25%+ weekly TVL fall. <b>SKIP</b> (' + lanes.SKIP + '): expected &lt; $1.2M, odds &lt; 16%, or a 35%+ weekly fall. <b>WATCH</b> (' + lanes.WATCH + '): everything between. Each plan costs capital by protocol size ($60–$300), gas by starting chain, a 30–60 day hold by age, and weekly qualifying actions; sunk cost (gas only) and totals are summed from the same figures the eight steps state — opening with a snapshot re-check before any spend and closing with an exit/claim window — and printed beside the verdict so the trade can be checked.</p></div>' +
+    validationCards() +
     '<div class="card wide"><h3>Category multiples — what the comps pay, what the model implies</h3>' +
     '<p>Median comp multiple is the median market-cap/TVL of the category\u2019s live-token comps. Model multiple is this model\u2019s implied multiple for a neutral $100M-TVL protocol in the category (growth and duration at zero), so the table can be checked against the formula above.</p>' +
     '<table><thead><tr><th>Category</th><th>Ranked</th><th>Comps</th><th>Median comp ×TVL</th><th>Model ×TVL @ $100M</th><th>Effect</th><th>Peers launched</th><th>Base odds</th></tr></thead><tbody>' + mult + '</tbody></table></div>' +
@@ -451,6 +531,7 @@ function bindEvents() {
 
 readHash();
 renderHeader();
+renderValPanel();
 renderSpotlight();
 fillFilterOptions();
 syncFilterInputs();

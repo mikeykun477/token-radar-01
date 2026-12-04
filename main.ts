@@ -1,8 +1,10 @@
-// Token Radar r3 — program entry (Node 22, standard library only).
+// Token Radar r6 — program entry (Node 22, standard library only).
 //
 // Reads the sealed snapshot (/input/snapshot.json, or --input <file|dir>), fits
-// the value model in lib/model.ts on the snapshot's live-token comps, ranks every
-// tokenless protocol that passes the wrapped-asset screen, and writes:
+// the value model in lib/model.ts on the snapshot's live-token comps, validates
+// it in lib/validation.ts (per-category leave-one-out, walk-forward, category
+// placebo, odds calibration, bootstrap bands), ranks every tokenless protocol
+// that passes the wrapped-asset screen, and writes:
 //   board.json    the ranked board (rows, ranks 1..n by implied value)
 //   data.js       the dashboard's dataset, from the same board
 //   dashboard/    this repository's static page, copied
@@ -116,6 +118,12 @@ writeFileSync(join(outDir, 'dossier.json'), dossier);
 
 const v = radar.validation;
 const s = radar.screening;
+const panel = radar.validation_panel;
+const wf = panel.walk_forward;
+const pl = panel.placebo;
+const cal = panel.calibration;
+const boot = panel.bootstrap;
+const tightest = [...panel.loo_by_category].filter((c) => c.n >= 3).sort((a, b) => a.median_abs_log - b.median_abs_log)[0]!;
 process.stdout.write(
   `token radar: screened ${s.screened} protocols: ${radar.board_size} ranked pre-token, ${s.launched} already launched, ` +
     `${s.wrapped_asset} wrapped-asset, ${s.canonical_bridge} canonical-bridge, ${s.cex_reserves} CEX reserves set aside; watchlist ${radar.watchlist_covered}/${radar.watchlist_size}\n` +
@@ -125,7 +133,12 @@ process.stdout.write(
     `token radar: leave-one-out on ${v.comps_n} comps: median |log error| ${v.loo_median_abs_log} (typical miss ×${v.typical_factor}), ` +
     `mean ${v.loo_mean_abs_log}, within ×2 ${v.within_2x_pct}%, ×3 ${v.within_3x_pct}%, ×5 ${v.within_5x_pct}%; ` +
     `term contributions (median log): growth ${v.growth_contribution}, age ${v.age_contribution}, category ${v.category_contribution}, breadth ${v.breadth_contribution}\n` +
+    `token radar: validation panel: tightest category ${tightest.category} median ${tightest.median_abs_log} (n=${tightest.n}); ` +
+    `walk-forward (fit ${wf.train_n} older comps, test ${wf.test_n} from ${wf.split_listed_at}): median ${wf.median_abs_log} (×${wf.typical_factor}), within ×3 ${wf.within_3x_pct}%; ` +
+    `placebo ${pl.permutations} shuffles: real median ${pl.real_median_abs_log} vs shuffled mean ${pl.placebo_mean_median_abs_log} (lift ${pl.lift_log} log, ${pl.permutations_worse_pct}% worse; mean lift ${pl.lift_mean_log}); ` +
+    `odds calibration LOO deciles on ${cal.n}: Brier ${cal.brier} vs base-rate ${cal.brier_base_rate}, mean predicted ${cal.mean_predicted_pct}% vs realised ${cal.realised_pct}%; ` +
+    `bootstrap ${boot.resamples} resamples (seed ${boot.seed}): median P10–P90 width ×${boot.median_band_width_factor}, median SE ${boot.median_se_log} log\n` +
     `token radar: lanes FARM ${radar.lanes.farm} (farmable), WATCH ${radar.lanes.watch}, SKIP ${radar.lanes.skip}; total implied $${radar.total_implied_usd}, total expected $${radar.total_expected_usd}\n` +
-    board.slice(0, 5).map((r) => `token radar: #${r.rank} ${r.name} implied $${r.implied_value_usd} odds ${r.odds_pct}% ${r.verdict}\n`).join('') +
+    board.slice(0, 5).map((r) => `token radar: #${r.rank} ${r.name} implied $${r.implied_value_usd} (P10–P90 $${r.value.p10_usd}–$${r.value.p90_usd}) odds ${r.odds_pct}% ${r.verdict}\n`).join('') +
     `token radar: wrote ${join(outDir, 'board.json')}, ${join(outDir, 'data.js')}, ${join(outDir, 'dashboard')} (${dashFiles.length} files), ${join(outDir, 'screenshots')} (${shots.length} images) and ${join(outDir, 'dossier.json')}\n`,
 );

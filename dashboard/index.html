@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Radar r3 — pre-token protocols ranked by fitted implied value</title>
+<title>Token Radar r6 — pre-token protocols ranked by a fitted value model with walk-forward, placebo and bootstrap validation</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -11,8 +11,8 @@
   <div class="brand">
     <div class="mark" aria-hidden="true"></div>
     <div>
-      <h1>Token Radar <span class="rev">r3</span></h1>
-      <p class="tag">Every tokenless protocol in the snapshot, priced by a model fitted on the ones that already launched — with launch odds and a costed farm plan for each.</p>
+      <h1>Token Radar <span class="rev">r6</span></h1>
+      <p class="tag">Every tokenless protocol in the snapshot, priced by a model fitted on the ones that already launched — held-out tested four ways, with launch odds, a bootstrap uncertainty band and an eight-step costed farm plan for each.</p>
     </div>
   </div>
   <div class="asof" id="asof"></div>
@@ -21,6 +21,8 @@
 <section class="strip" id="strip" aria-label="Integrity strip"></section>
 
 <section class="modelstrip" id="modelstrip" aria-label="Model summary"></section>
+
+<section class="valpanel" id="valpanel" aria-label="Validation panel"></section>
 
 <nav class="tabs" role="tablist">
   <button class="tab" data-tab="board" role="tab">Ranked board</button>
